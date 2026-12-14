@@ -1,0 +1,250 @@
+"""Gọi Gemini để sinh tiêu đề / mô tả / tag, xoay vòng key trong tab GEMINI_KEYS.
+
+- Ô Model (tab PROMPT) ghi nhiều model cách nhau dấu phẩy, ưu tiên từ trái sang phải:
+  "gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-3.5-flash"
+- Với mỗi model: thử nhiều key. 429 -> key khác (không phạt key), quá nhiều 429 -> model kế.
+- 503/500/lỗi mạng -> chờ thử lại, hết lượt -> model kế (không phạt key).
+- 404 (model đóng/sai tên) -> bỏ qua model đó (không phạt key).
+- Lỗi thật của key (sai key, bị khóa) -> tính lỗi, vĩnh viễn thì chuyển Error ngay.
+- Da_dung_hom_nay tự về 0 khi Cap_nhat_luc không phải hôm nay (giờ VN).
+"""
+import json
+import random
+import re
+import time
+from typing import Dict
+
+import requests
+
+from .util import fmt_dt, now_vn, num, to_dt, txt
+
+# Giữ khớp với PERMANENT_ERROR trong file Apps Script reset key.
+PERMANENT = re.compile(
+    r"API_KEY_INVALID|API key not valid|PERMISSION_DENIED|suspended|disabled|has been denied|"
+    r"no longer available|NOT_FOUND|\[MODEL\]", re.I)
+
+JSON_SUFFIX = (
+    "\n\nCHỈ trả về một đối tượng JSON hợp lệ, không markdown, không giải thích, đúng dạng: "
+    '{"title": "...", "description": "...", "tags": ["...", "..."]}'
+)
+
+# Thời gian chờ (giây) giữa các lần thử lại khi model quá tải (503...).
+RETRY_WAITS = (5, 15, 30)
+
+MAX_429_MODEL = 8      # mỗi model, gặp 429 ở tối đa bấy nhiêu key thì chuyển model kế
+COOLDOWN_429 = 20      # giây: key dính 429 với model nào thì nghỉ model đó chừng này giây
+WAIT_ALL_429 = 30      # giây: nếu mọi model đều chỉ bị 429, chờ rồi thử lại 1 vòng nữa
+ROUNDS = 2
+
+# (Key_ID, model) -> thời điểm (time.time()) hết nghỉ. Chỉ lưu trong bộ nhớ.
+_COOL: Dict[tuple, float] = {}
+
+
+class GeminiError(Exception):
+    pass
+
+
+class _KeyFail(Exception):
+    def __init__(self, msg, permanent=False):
+        super().__init__(msg)
+        self.msg, self.permanent = msg, permanent
+
+
+class _BadOutput(Exception):
+    pass
+
+
+class _Transient(Exception):
+    """Model quá tải / lỗi mạng: không phải lỗi của key."""
+
+
+class _QuotaFail(Exception):
+    """429: key này hết lượt/phút với model này."""
+
+
+class _ModelGone(Exception):
+    """404: model không còn dùng được."""
+
+
+def build_prompt(template: str, variables: Dict[str, object]) -> str:
+    """Thay {{Ten_cot}} bằng giá trị trong dòng video / CONFIG. Biến không có -> chuỗi rỗng."""
+    def rep(m):
+        return txt(variables.get(m.group(1).strip(), ""))
+    return re.sub(r"\{\{\s*([^}]+?)\s*\}\}", rep, template) + JSON_SUFFIX
+
+
+def parse_json_text(text: str) -> dict:
+    t = (text or "").strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t, flags=re.I).strip()
+    try:
+        data = json.loads(t)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", t, re.S)
+        if not m:
+            raise _BadOutput("Gemini không trả JSON")
+        try:
+            data = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            raise _BadOutput("JSON của Gemini bị hỏng")
+    if isinstance(data, list) and data:
+        data = data[0]
+    if not isinstance(data, dict):
+        raise _BadOutput("JSON của Gemini không phải đối tượng")
+    tags = data.get("tags", [])
+    if isinstance(tags, str):
+        tags = [x.strip() for x in re.split(r"[,\n]", tags) if x.strip()]
+    return {"title": txt(data.get("title")), "description": str(data.get("description") or "").strip(),
+            "tags": [txt(x) for x in tags if txt(x)]}
+
+
+class GeminiPool:
+    def __init__(self, book, so_key_thu=3, max_loi_key=3):
+        # so_key_thu: số key LỖI THẬT tối đa được thử cho mỗi model (429 không tính)
+        self.book, self.so_key_thu, self.max_loi_key = book, int(so_key_thu), int(max_loi_key)
+
+    def _load_candidates(self):
+        _, rows = self.book.read("GEMINI_KEYS")
+        today = now_vn().date()
+        cands = []
+        for r in rows:
+            key = txt(r.get("API_Key"))
+            if not key or txt(r.get("Trang_thai")) != "Active":
+                continue
+            used = num(r.get("Da_dung_hom_nay"))
+            cap = to_dt(r.get("Cap_nhat_luc"))
+            if cap is None or cap.date() != today:
+                used = 0                       # sang ngày mới -> đếm lại từ 0
+            limit = num(r.get("Gioi_han_ngay"), 500) or 500
+            if used < limit:
+                cands.append([used, r, key])
+        if not cands:
+            raise GeminiError("Không còn key Gemini nào Active và còn lượt trong ngày (xem tab GEMINI_KEYS)")
+        # ít dùng nhất trước; bằng nhau thì ngẫu nhiên để các lần chạy song song không dồn vào 1 key
+        cands.sort(key=lambda c: (c[0], random.random()))
+        return cands
+
+    def generate_json(self, model: str, prompt: str) -> dict:
+        models = [m.strip() for m in re.split(r"[,;\n]", model or "") if m.strip()]
+        if not models:
+            raise GeminiError("Chưa chọn model (cột Model trong tab PROMPT)")
+
+        cands = self._load_candidates()
+        last = ""
+
+        for rnd in range(ROUNDS):
+            had_429 = False
+            had_other = False
+
+            for mdl in models:
+                thu = 0      # số key lỗi thật đã thử với model này
+                n429 = 0     # số key dính 429 với model này
+
+                for c in cands:
+                    if thu >= self.so_key_thu or n429 >= MAX_429_MODEL:
+                        break
+                    used, r, key = c
+                    kid = txt(r.get("Key_ID"))
+
+                    if _COOL.get((kid, mdl), 0) > time.time():
+                        continue                # key này vừa 429 với model này, cho nghỉ
+
+                    stamp = fmt_dt(now_vn())
+                    try:
+                        data = self._call_retry(mdl, key, prompt)
+
+                    except _Transient as e:
+                        # model quá tải: không phải lỗi key -> sang model kế
+                        had_other = True
+                        last = f"{mdl}: {e}"
+                        break
+
+                    except _ModelGone as e:
+                        had_other = True
+                        last = f"{mdl}: {e}"
+                        break
+
+                    except _QuotaFail as e:
+                        had_429 = True
+                        n429 += 1
+                        _COOL[(kid, mdl)] = time.time() + COOLDOWN_429
+                        last = f"{kid}/{mdl}: {e}"
+                        continue
+
+                    except _KeyFail as e:
+                        had_other = True
+                        thu += 1
+                        n = int(num(r.get("So_loi_lien_tiep"))) + 1
+                        status = "Error" if (e.permanent or n >= self.max_loi_key) else "Active"
+                        self.book.update("GEMINI_KEYS", r["_row"], {
+                            "Da_dung_hom_nay": int(used), "So_loi_lien_tiep": n,
+                            "Loi_gan_nhat": e.msg[:300], "Trang_thai": status, "Cap_nhat_luc": stamp})
+                        r["So_loi_lien_tiep"] = n
+                        if status == "Error":
+                            r["Trang_thai"] = "Error"
+                        last = f"{kid}/{mdl}: {e.msg}"
+                        continue
+
+                    except _BadOutput as e:
+                        # key vẫn chạy (tốn 1 lượt) nhưng đầu ra không dùng được -> thử key khác
+                        had_other = True
+                        thu += 1
+                        c[0] = used + 1
+                        self.book.update("GEMINI_KEYS", r["_row"], {
+                            "Da_dung_hom_nay": int(c[0]), "So_loi_lien_tiep": 0, "Cap_nhat_luc": stamp})
+                        last = f"{kid}/{mdl}: {e}"
+                        continue
+
+                    # thành công
+                    self.book.update("GEMINI_KEYS", r["_row"], {
+                        "Da_dung_hom_nay": int(used) + 1, "So_loi_lien_tiep": 0, "Loi_gan_nhat": "",
+                        "Cap_nhat_luc": stamp})
+                    return data
+
+            # Hết một vòng qua mọi model. Nếu chỉ toàn 429 thì chờ rồi thử lại 1 vòng.
+            if had_429 and not had_other and rnd < ROUNDS - 1:
+                time.sleep(WAIT_ALL_429)
+                continue
+            break
+
+        raise GeminiError(f"Gemini lỗi (đã thử model: {', '.join(models)}). Lỗi cuối: {last}")
+
+    @staticmethod
+    def _call_retry(model: str, key: str, prompt: str) -> dict:
+        """Gọi một model, gặp lỗi tạm thì chờ 5/15/30 giây rồi thử lại."""
+        for wait in (*RETRY_WAITS, None):
+            try:
+                return GeminiPool._call(model, key, prompt)
+            except _Transient:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+
+    @staticmethod
+    def _call(model: str, key: str, prompt: str) -> dict:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            resp = requests.post(
+                url, headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json={"contents": [{"parts": [{"text": prompt}]}],
+                      "generationConfig": {"responseMimeType": "application/json",
+                                           "temperature": 0.7, "maxOutputTokens": 4096}},
+                timeout=120)
+        except requests.RequestException as e:
+            raise _Transient(f"network: {e}")
+        code = resp.status_code
+        if code != 200:
+            body = resp.text[:300].replace("\n", " ")
+            if code in (500, 502, 503, 504):
+                raise _Transient(f"HTTP {code}: {body}")
+            if code == 429:
+                raise _QuotaFail(f"HTTP 429: {body}")
+            if code == 404:
+                raise _ModelGone(f"404 {model}: {body}")
+            msg = f"HTTP {code}: {body}"
+            raise _KeyFail(msg, permanent=bool(PERMANENT.search(msg)))
+        try:
+            parts = resp.json()["candidates"][0]["content"]["parts"]
+            text = "".join(p.get("text", "") for p in parts)
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise _BadOutput("Gemini trả về rỗng (có thể bị chặn bộ lọc an toàn)")
+        return parse_json_text(text)
