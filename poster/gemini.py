@@ -103,7 +103,7 @@ class GeminiPool:
     def __init__(self, book, so_key_thu=3, max_loi_key=3):
         # so_key_thu: số key LỖI THẬT tối đa được thử cho mỗi model (429 không tính)
         self.book, self.so_key_thu, self.max_loi_key = book, int(so_key_thu), int(max_loi_key)
-        self._prefer_groq = False
+        self._prefer_groq = False; self.used_key_ids = []
 
     def _load_candidates(self):
         _, rows = self.book.read("API_KEYS")
@@ -168,7 +168,7 @@ class GeminiPool:
 
                     stamp = fmt_dt(now_vn())
                     try:
-                        data = self._call_retry(mdl, key, prompt)
+                        _gian_cach_ai(kid); self.used_key_ids.append(kid); _ghi_nhan_key(self.book, r, used); data = self._call_retry(mdl, key, prompt)
 
                     except _Transient as e:
                         # model quá tải: không phải lỗi key -> sang model kế
@@ -265,7 +265,7 @@ class GeminiPool:
                 used = 0
             groq_rows.append([used, r])
         # ít dùng hôm nay trước; bằng nhau thì ngẫu nhiên, không dồn vào GROQ01
-        groq_rows.sort(key=lambda x: (x[0], random.random()))
+        groq_rows = _xep_key(groq_rows)
         for used, r in groq_rows:
             key = txt(r.get("API_Key"))
             models = [m.strip() for m in re.split(r"[,;\n]", txt(r.get("Model")) or "qwen/qwen3.8-27b, openai/gpt-oss-120b") if m.strip()]
@@ -367,3 +367,27 @@ class GeminiPool:
         except (KeyError, IndexError, TypeError, ValueError):
             raise _BadOutput("Gemini trả về rỗng (có thể bị chặn bộ lọc an toàn)")
         return parse_json_text(text)
+
+def _cap_ts(c):
+    d = to_dt(c[1].get("Cap_nhat_luc"))
+    return d.timestamp() if d else 0
+
+def _xep_key(cands):
+    cands.sort(key=lambda c: (c[0], _cap_ts(c), random.random()))
+    if len(cands) > 1:
+        moi = max(cands, key=_cap_ts)
+        if _cap_ts(moi) and now_vn().timestamp() - _cap_ts(moi) < 900 and _cap_ts(moi) - max(_cap_ts(c) for c in cands if c is not moi) >= 60:
+            cands.remove(moi); cands.append(moi)
+    return cands
+
+def _gian_cach_ai(kid):
+    cho = AI_GAP - (time.time() - _LAST_AI_CALL[0])
+    if _LAST_AI_CALL[0] and cho > 0:
+        time.sleep(cho)
+    _LAST_AI_CALL[0] = time.time(); _LAST_KEY_ID[0] = kid
+
+def _ghi_nhan_key(book, r, used):
+    try:
+        book.update_row("API_KEYS", r["_row"], {"Da_dung_hom_nay": used + 1, "Cap_nhat_luc": fmt_dt(now_vn())})
+    except Exception as e:
+        print(f"  ! Khong ghi nhan duoc key: {e}")
