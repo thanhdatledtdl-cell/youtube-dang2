@@ -7,7 +7,7 @@ on:
       mode:
         description: "doctor = kiểm tra cấu hình | dry-run = xem sẽ đăng gì (không đăng) | run = đăng thật"
         type: choice
-        options: [doctor, dry-run, run]
+        options: [doctor, dry-run, run, prewrite]
         default: run
       pipelines:
         description: "ID đường ống cần chạy, vd A_DAI (trống = tất cả đường ống Active)"
@@ -67,12 +67,12 @@ jobs:
           PIPES="$(printf '%s' "${IN_PIPELINES:-}" | tr -d ' ')"
           case "$PIPES" in *[!A-Za-z0-9_,]*) echo "Pipelines chỉ được chứa chữ, số, _ và dấu phẩy"; exit 1;; esac
           if [ -n "$PIPES" ]; then ARGS="$ARGS --pipelines $PIPES"; fi
-          if [ "$MODE" = "doctor" ]; then
-            python -m poster doctor $ARGS
+          if [ "$MODE" = "doctor" ] || [ "$MODE" = "prewrite" ]; then
+            python -m poster $MODE $ARGS
             exit 0
           fi
           if [ "${IN_FORCE:-false}" = "true" ]; then ARGS="$ARGS --force"; fi
           if [ -n "${IN_MAX:-}" ]; then ARGS="$ARGS --max-videos $IN_MAX"; fi
           case "${IN_PRIVACY:-}" in private|unlisted|public) ARGS="$ARGS --privacy $IN_PRIVACY";; esac
-          if [ "$MODE" = "dry-run" ]; then ARGS="$ARGS --dry-run"; fi
-          python -m poster run $ARGS
+          if [ "$MODE" = "dry-run" ]; then ARGS="$ARGS --dry-run"; MODE="run"; fi
+          python -m poster $MODE $ARGS
