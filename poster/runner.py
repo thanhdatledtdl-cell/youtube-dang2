@@ -467,7 +467,7 @@ class Runner:
         sysc = self.load_system()
         _, config = self.book.read("CONFIG")
         _, prompts = self.book.read("PROMPT")
-        prompt_by = {txt(r.get("Prompt_name")): txt(r.get("Prompt_noi_dung")) for r in prompts}
+        prompt_by = {txt(r.get("Prompt_name")): r for r in prompts if truthy(r.get("Active"))}
         tabs = [txt(p.get("Tab_du_lieu")) for p in config if txt(p.get("ID")) in self.only and txt(p.get("Tab_du_lieu"))]
         self.book.preload(tabs + ["API_KEYS"])
         for p in config:
