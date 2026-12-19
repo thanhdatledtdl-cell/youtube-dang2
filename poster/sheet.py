@@ -17,7 +17,7 @@ import json
 import os
 import random
 import re
-import time
+import threading; import time
 
 import gspread
 from google.oauth2.service_account import Credentials
@@ -127,7 +127,7 @@ class GSheetBook(BookBase):
         self._last_call = 0.0
         atexit.register(self._flush_quiet)
         if ss is not None:  # test tiêm spreadsheet giả
-            self.ss = ss; self.creds = creds
+            self.ss = ss; self.creds = creds; self.sheet_id = sheet_id; self.sa_info = sa_info; self._lock = threading.Lock(); self._cache = {}; self._dirty = {}; self._headers = {}; self._budget = [200.0]
             self.email = ""
             return
         if isinstance(sa_info, str):
