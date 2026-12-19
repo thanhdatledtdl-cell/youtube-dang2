@@ -53,8 +53,8 @@ def main(argv=None):
         return 0 if run_doctor(book, book.creds, only) else 1
 
     from .runner import Runner
-    Runner(book, creds=book.creds, dry_run=a.dry_run, force=a.force, only=only,
-           max_videos=a.max_videos, privacy=a.privacy).run()
+    Runner(book, creds=book.creds, dry_run=getattr(a, "dry_run", False), force=getattr(a, "force", False), only=only,
+           max_videos=getattr(a, "max_videos", None), privacy=getattr(a, "privacy", None)).prewrite_only() if a.cmd == "prewrite" else Runner(book, creds=book.creds, dry_run=a.dry_run, force=a.force, only=only, max_videos=a.max_videos, privacy=a.privacy).run()
     return 0
 
 
