@@ -27,7 +27,7 @@ PRIVACY = ("public", "unlisted", "private")
 
 # Sau mỗi lần đăng thành công, viết sẵn nội dung cho bấy nhiêu dòng Cho_dang kế tiếp.
 # Đặt 0 để tắt tính năng. Có thể ghi đè bằng khóa PREWRITE_SO_DONG trong tab HE_THONG.
-PREWRITE_MAC_DINH = 2; _pw_gate = lambda book, so_dong: (lambda n: (print(f"[AI] Prewrite: {n} key san sang (Groq uu tien, Gemini du phong)"), 0 if n < 3 else (1 if n < 6 else min(so_dong, 2)))[1])(len([r for r in book.read("API_KEYS") if txt(r.get("API_Key")) and txt(r.get("Trang_thai")) == "Active" and "GROQ_ORG_RESTRICTED" not in txt(r.get("Ghi_chu")) and not (to_dt(r.get("Nghi_den")) and to_dt(r.get("Nghi_den")) > now_vn())]))
+PREWRITE_MAC_DINH = 2; _pw_gate = lambda book, so_dong: (lambda n: (print(f"[AI] Prewrite: {n} key san sang (Groq uu tien, Gemini du phong)"), 0 if n < 3 else (1 if n < 6 else min(so_dong, 2)))[1])(len([r for r in book.read("API_KEYS")[1] if txt(r.get("API_Key")) and txt(r.get("Trang_thai")) == "Active" and "GROQ_ORG_RESTRICTED" not in txt(r.get("Ghi_chu")) and not (to_dt(r.get("Nghi_den")) and to_dt(r.get("Nghi_den")) > now_vn())]))
 
 
 class Runner:
