@@ -112,3 +112,11 @@ class TestSheet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestBookCreds(unittest.TestCase):
+    def test_book_co_creds_va_thuoc_tinh_ket_noi(self):
+        creds = object()
+        book = GSheetBook("sheet-id", creds=creds, ss=FakeSS({}))
+        self.assertIs(book.creds, creds)
+        for attr in ("creds", "ss", "sheet_id", "stats"):
+            self.assertTrue(hasattr(book, attr), attr)
