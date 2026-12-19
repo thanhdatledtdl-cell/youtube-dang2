@@ -388,6 +388,6 @@ def _gian_cach_ai(kid):
 
 def _ghi_nhan_key(book, r, used):
     try:
-        book.update_row("API_KEYS", r["_row"], {"Da_dung_hom_nay": used + 1, "Cap_nhat_luc": fmt_dt(now_vn())})
+        book.update("API_KEYS", r["_row"], {"Da_dung_hom_nay": used + 1, "Cap_nhat_luc": fmt_dt(now_vn())})
     except Exception as e:
         print(f"  ! Khong ghi nhan duoc key: {e}")
