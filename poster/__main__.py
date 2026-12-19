@@ -35,7 +35,7 @@ def open_book():
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="poster", description="Đăng YouTube tự động từ Google Sheet")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("run", "doctor"):
+    for name in ("run", "doctor", "prewrite"):
         sp = sub.add_parser(name)
         sp.add_argument("--pipelines", default="", help="ID đường ống, cách nhau dấu phẩy (vd A_NGAN,B_DAI). Trống = tất cả")
     r = sub.choices["run"]
