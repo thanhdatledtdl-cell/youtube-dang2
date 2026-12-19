@@ -462,3 +462,20 @@ class Runner:
         if path:
             with open(path, "a", encoding="utf-8") as f:
                 f.write("### Kết quả chạy\n\n" + text + "\n")
+    def prewrite_only(self):
+        self.book.preload(["HE_THONG", "CONFIG", "PROMPT"])
+        sysc = self.load_system()
+        _, config = self.book.read("CONFIG")
+        _, prompts = self.book.read("PROMPT")
+        prompt_by = {txt(r.get("Prompt_name")): txt(r.get("Prompt_noi_dung")) for r in prompts}
+        tabs = [txt(p.get("Tab_du_lieu")) for p in config if txt(p.get("ID")) in self.only and txt(p.get("Tab_du_lieu"))]
+        self.book.preload(tabs + ["API_KEYS"])
+        for p in config:
+            pid = txt(p.get("ID"))
+            if self.only and pid not in self.only:
+                continue
+            self._prewrite(p, prompt_by.get(txt(p.get("Prompt_name"))), txt(p.get("Tab_du_lieu")), sysc["prewrite"])
+            self._note(pid, "VIET SAN", "chi viet san 2 dong ke tiep, khong dang video")
+            self.book.flush()
+        self._summary()
+        return self.results
