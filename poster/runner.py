@@ -85,7 +85,7 @@ def _ghd_tam_dung_hom_nay(book, p, now):
     if dung and (mo_lai is None or mo_lai[0] < dung[0]):
         return dung
     return None
- _pw_gate = lambda book, so_dong: (lambda n: (print(f"[AI] Prewrite: {n} key san sang (Groq uu tien, Gemini du phong)"), 0 if n < 3 else (1 if n < 6 else min(so_dong, 2)))[1])(len([r for r in book.read("API_KEYS")[1] if txt(r.get("API_Key")) and txt(r.get("Trang_thai")) == "Active" and "GROQ_ORG_RESTRICTED" not in txt(r.get("Ghi_chu")) and not (to_dt(r.get("Nghi_den")) and to_dt(r.get("Nghi_den")) > now_vn())]))
+_pw_gate = lambda book, so_dong: (lambda n: (print(f"[AI] Prewrite: {n} key san sang (Groq uu tien, Gemini du phong)"), 0 if n < 3 else (1 if n < 6 else min(so_dong, 2)))[1])(len([r for r in book.read("API_KEYS")[1] if txt(r.get("API_Key")) and txt(r.get("Trang_thai")) == "Active" and "GROQ_ORG_RESTRICTED" not in txt(r.get("Ghi_chu")) and not (to_dt(r.get("Nghi_den")) and to_dt(r.get("Nghi_den")) > now_vn())]))
 
 
 class Runner:
